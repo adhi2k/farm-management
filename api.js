@@ -4,7 +4,13 @@
  * with instant push updates, resilient offline queue, and live background polling.
  */
 
-let SCRIPT_URL = localStorage.getItem('farm_script_url') || '';
+/**
+ * Built-in default Google Apps Script Web App URL.
+ * When set, any device or phone connects to your Google Sheet automatically out-of-the-box.
+ */
+export const DEFAULT_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzKFP4ovd4ePGXVrN25ch_EEGvUnARJOUSKed7pNMkSv-fM6dIX5DZYiD9Y5WquC1tHjg/exec';
+
+let SCRIPT_URL = localStorage.getItem('farm_script_url') || DEFAULT_SCRIPT_URL;
 
 const QUEUE_STORAGE_KEY = 'farm_sync_queue';
 const LAST_SYNC_KEY = 'farm_last_sync';
@@ -24,15 +30,31 @@ export const Api = {
     return SCRIPT_URL;
   },
 
+  getDefaultScriptUrl() {
+    return DEFAULT_SCRIPT_URL;
+  },
+
+  isDefaultUrl() {
+    return Boolean(DEFAULT_SCRIPT_URL && SCRIPT_URL === DEFAULT_SCRIPT_URL);
+  },
+
   setScriptUrl(url) {
-    SCRIPT_URL = (url || '').trim();
-    if (SCRIPT_URL) {
-      localStorage.setItem('farm_script_url', SCRIPT_URL);
+    const clean = (url || '').trim();
+    if (clean) {
+      SCRIPT_URL = clean;
+      localStorage.setItem('farm_script_url', clean);
     } else {
       localStorage.removeItem('farm_script_url');
+      SCRIPT_URL = DEFAULT_SCRIPT_URL;
       localStorage.removeItem(LAST_SYNC_KEY);
       localStorage.removeItem(LAST_MODIFIED_KEY);
     }
+    this.notifyStatus();
+  },
+
+  resetToDefault() {
+    localStorage.removeItem('farm_script_url');
+    SCRIPT_URL = DEFAULT_SCRIPT_URL;
     this.notifyStatus();
   },
 
