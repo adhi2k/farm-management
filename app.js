@@ -365,6 +365,8 @@ export function showToast(message, duration = 2800) {
 }
 
 // --- Modals / Bottom Sheets ---
+let pendingRerender = false;
+
 export function openModal(id) {
   const m = $(id);
   if (m) {
@@ -378,6 +380,116 @@ export function closeModal(id) {
   if (m) {
     m.classList.remove('active');
     document.body.style.overflow = '';
+  }
+  if (pendingRerender && !document.querySelector('.modal-overlay.active')) {
+    pendingRerender = false;
+    go(currentTab);
+  }
+}
+
+// Live Bi-Directional Sheet Update Handler
+export function handleLiveSheetUpdate(remoteData) {
+  if (!remoteData) return;
+
+  // Don't overwrite if local offline queue has in-flight updates
+  if (Api.getQueue().length > 0) return;
+
+  let hasChanges = false;
+
+  // 1. Compare Plans
+  if (Array.isArray(remoteData.plans) && remoteData.plans.length > 0) {
+    if (JSON.stringify(remoteData.plans) !== JSON.stringify(S.plans)) {
+      S.plans = remoteData.plans;
+      // Validate plan objects
+      S.plans.forEach(p => {
+        if (!p.start) p.start = T();
+        p.beds = Number(p.beds) || 80;
+        p.bpb = Number(p.bpb) || 3;
+        p.days = Number(p.days) || 60;
+        p.hw = Number(p.hw) || 15;
+        p.y = Number(p.y) || 100;
+        p.p = Number(p.p) || 30;
+      });
+      hasChanges = true;
+    }
+  }
+
+  // 2. Compare Harvest
+  if (Array.isArray(remoteData.harv)) {
+    if (JSON.stringify(remoteData.harv) !== JSON.stringify(S.harv)) {
+      S.harv = remoteData.harv;
+      hasChanges = true;
+    }
+  }
+
+  // 3. Compare Income
+  if (Array.isArray(remoteData.inc)) {
+    if (JSON.stringify(remoteData.inc) !== JSON.stringify(S.inc)) {
+      S.inc = remoteData.inc;
+      hasChanges = true;
+    }
+  }
+
+  // 4. Compare Expenses
+  if (Array.isArray(remoteData.exp)) {
+    if (JSON.stringify(remoteData.exp) !== JSON.stringify(S.exp)) {
+      S.exp = remoteData.exp;
+      hasChanges = true;
+    }
+  }
+
+  // 5. Compare Tasks
+  if (Array.isArray(remoteData.tasks)) {
+    if (JSON.stringify(remoteData.tasks) !== JSON.stringify(S.tasks)) {
+      S.tasks = remoteData.tasks;
+      hasChanges = true;
+    }
+  }
+
+  // 6. Compare Users
+  if (Array.isArray(remoteData.users) && remoteData.users.length > 0) {
+    if (JSON.stringify(remoteData.users) !== JSON.stringify(S.users)) {
+      S.users = remoteData.users;
+      hasChanges = true;
+      if (currentUser) {
+        const freshUser = S.users.find(u => String(u.username || '').toLowerCase() === String(currentUser.username || '').toLowerCase());
+        if (freshUser) {
+          currentUser = { ...currentUser, ...freshUser };
+          localStorage.setItem(USER_KEY, JSON.stringify(currentUser));
+        }
+      }
+    }
+  }
+
+  // 7. Compare Settings
+  if (remoteData.set && Object.keys(remoteData.set).length > 0) {
+    if (JSON.stringify(remoteData.set) !== JSON.stringify(S.set)) {
+      S.set = remoteData.set;
+      hasChanges = true;
+    }
+  }
+
+  if (hasChanges) {
+    save();
+
+    const isModalOpen = Boolean(document.querySelector('.modal-overlay.active'));
+    if (isModalOpen) {
+      pendingRerender = true;
+    } else {
+      go(currentTab);
+    }
+
+    // Flash visual confirmation on sync pill
+    const pill = $('sync-status-pill');
+    const label = $('sync-status-label');
+    if (pill && label) {
+      pill.classList.add('updated');
+      label.textContent = 'Updated from Sheet';
+      setTimeout(() => {
+        pill.classList.remove('updated');
+        Api.notifyStatus();
+      }, 2500);
+    }
   }
 }
 
@@ -1714,6 +1826,11 @@ export function saveScriptUrl() {
   const url = g('script_url_input').trim();
   Api.setScriptUrl(url);
   showToast(url ? 'Google Apps Script URL saved' : 'Script URL cleared');
+  if (url && Api.isConfigured()) {
+    Api.startLivePolling(handleLiveSheetUpdate, 4000);
+  } else {
+    Api.stopLivePolling();
+  }
   go('farm');
 }
 
@@ -1883,6 +2000,9 @@ export async function login(username, pin) {
     };
     localStorage.setItem(USER_KEY, JSON.stringify(currentUser));
     renderAppShell();
+    if (Api.isConfigured()) {
+      Api.startLivePolling(handleLiveSheetUpdate, 4000);
+    }
     showToast(`Welcome back, ${currentUser.name}!`);
     return true;
   }
@@ -1897,10 +2017,14 @@ export function demoLogin() {
     : { id: 'u1', username: 'admin', name: 'Farmer', role: 'admin', pin: '1234' };
   localStorage.setItem(USER_KEY, JSON.stringify(currentUser));
   renderAppShell();
+  if (Api.isConfigured()) {
+    Api.startLivePolling(handleLiveSheetUpdate, 4000);
+  }
   showToast(`Signed in as ${currentUser.name}`);
 }
 
 export function logout() {
+  Api.stopLivePolling();
   localStorage.removeItem(USER_KEY);
   currentUser = null;
   renderLoginScreen();
@@ -2437,6 +2561,11 @@ export function init() {
     renderAppShell();
   } else {
     renderLoginScreen();
+  }
+
+  // Start continuous bi-directional background sync
+  if (Api.isConfigured()) {
+    Api.startLivePolling(handleLiveSheetUpdate, 4000);
   }
 }
 

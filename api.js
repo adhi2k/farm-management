@@ -1,16 +1,23 @@
 /**
- * Farm Manager - API & Offline Sync Engine
+ * Farm Manager - API & Real-Time Bi-Directional Sync Engine
  * Handles Google Apps Script Web App sync (7 Google Sheets tabs)
- * with optimistic updates and offline retry queue.
+ * with instant push updates, resilient offline queue, and live background polling.
  */
 
 let SCRIPT_URL = localStorage.getItem('farm_script_url') || '';
 
 const QUEUE_STORAGE_KEY = 'farm_sync_queue';
 const LAST_SYNC_KEY = 'farm_last_sync';
+const LAST_MODIFIED_KEY = 'farm_sheet_last_mod';
 
 let syncListeners = [];
 let isSyncing = false;
+let hasPendingSyncRequest = false;
+let syncDebounceTimer = null;
+let pollTimer = null;
+let liveUpdateCallback = null;
+let isPolling = false;
+let supportsPollAction = true; // Tracks if remote Code.gs supports fast action=poll
 
 export const Api = {
   getScriptUrl() {
@@ -24,6 +31,7 @@ export const Api = {
     } else {
       localStorage.removeItem('farm_script_url');
       localStorage.removeItem(LAST_SYNC_KEY);
+      localStorage.removeItem(LAST_MODIFIED_KEY);
     }
     this.notifyStatus();
   },
@@ -68,7 +76,9 @@ export const Api = {
     } else {
       const lastSync = localStorage.getItem(LAST_SYNC_KEY);
       status = 'online';
-      message = lastSync ? `Synced ${new Date(Number(lastSync)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Sheets Connected';
+      message = lastSync
+        ? `Live Synced (${new Date(Number(lastSync)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`
+        : 'Live Connected';
     }
 
     const payload = {
@@ -80,7 +90,11 @@ export const Api = {
     };
 
     syncListeners.forEach(cb => {
-      try { cb(payload); } catch (e) { console.error('Sync listener error:', e); }
+      try {
+        cb(payload);
+      } catch (e) {
+        console.error('Sync listener error:', e);
+      }
     });
   },
 
@@ -107,7 +121,7 @@ export const Api = {
   },
 
   /**
-   * Enqueue an operation to sync when online
+   * Enqueue an operation to push to Google Sheet immediately (or when online)
    */
   enqueue(actionType, entityType, item) {
     const queue = this.getQueue();
@@ -122,8 +136,91 @@ export const Api = {
     queue.push(queueItem);
     this.saveQueue(queue);
 
+    // Trigger immediate debounced push
     if (this.isOnline() && this.isConfigured()) {
+      this.triggerQueueSync();
+    }
+  },
+
+  triggerQueueSync() {
+    if (syncDebounceTimer) clearTimeout(syncDebounceTimer);
+    // 120ms debounce to batch closely-spaced user interactions into a single network call
+    syncDebounceTimer = setTimeout(() => {
       this.processQueue();
+    }, 120);
+  },
+
+  /**
+   * Process offline/pending queue in batches with atomic item removal
+   */
+  async processQueue() {
+    if (isSyncing) {
+      hasPendingSyncRequest = true;
+      return;
+    }
+    if (!this.isOnline() || !this.isConfigured()) {
+      this.notifyStatus();
+      return;
+    }
+
+    const currentQueue = this.getQueue();
+    if (currentQueue.length === 0) {
+      this.notifyStatus();
+      return;
+    }
+
+    // Capture the batch in flight
+    const batch = [...currentQueue];
+    const batchIds = new Set(batch.map(item => item.id));
+
+    isSyncing = true;
+    this.notifyStatus({ status: 'syncing', message: 'Saving to Google Sheet...' });
+
+    try {
+      const response = await fetch(SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'batch_sync',
+          items: batch
+        }),
+        redirect: 'follow'
+      });
+
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+      const res = await response.json();
+      if (res && res.status === 'success') {
+        // Atomic removal: remove ONLY the items that were in this batch
+        const freshQueue = this.getQueue().filter(item => !batchIds.has(item.id));
+        this.saveQueue(freshQueue);
+
+        const now = Date.now();
+        localStorage.setItem(LAST_SYNC_KEY, String(now));
+        localStorage.setItem(LAST_MODIFIED_KEY, String(now));
+        isSyncing = false;
+
+        this.notifyStatus({ status: 'online', message: 'Live Synced' });
+
+        // If new actions were enqueued while the request was in flight, process immediately
+        if (freshQueue.length > 0 || hasPendingSyncRequest) {
+          hasPendingSyncRequest = false;
+          this.triggerQueueSync();
+        }
+        return { success: true, count: batch.length };
+      } else {
+        throw new Error(res.message || 'Server error during batch sync');
+      }
+    } catch (err) {
+      console.warn('Queue sync paused:', err.message);
+      isSyncing = false;
+      this.notifyStatus({ status: 'pending', message: `${this.getQueue().length} pending sync` });
+
+      // Auto-retry in 3 seconds if still online
+      if (this.isOnline() && this.isConfigured()) {
+        setTimeout(() => this.processQueue(), 3000);
+      }
+      return { success: false, error: err.message };
     }
   },
 
@@ -156,57 +253,103 @@ export const Api = {
   },
 
   /**
-   * Process offline queue
+   * Check for remote modifications in Google Sheets.
+   * If remote changed, returns { modified: true, data }.
+   * If no change, returns { modified: false }.
    */
-  async processQueue() {
-    if (isSyncing) return;
-    if (!this.isOnline() || !this.isConfigured()) {
-      this.notifyStatus();
-      return;
+  async checkRemoteUpdates() {
+    if (!this.isConfigured() || !this.isOnline() || isSyncing || isPolling) {
+      return null;
     }
 
-    const queue = this.getQueue();
-    if (queue.length === 0) {
-      this.notifyStatus();
-      return;
-    }
-
-    isSyncing = true;
-    this.notifyStatus();
+    isPolling = true;
+    const lastMod = Number(localStorage.getItem(LAST_MODIFIED_KEY) || 0);
 
     try {
-      const response = await fetch(SCRIPT_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({
-          action: 'batch_sync',
-          items: queue
-        }),
-        redirect: 'follow'
-      });
+      const actionName = supportsPollAction ? 'poll' : 'pull';
+      const query = supportsPollAction ? `action=poll&since=${lastMod}` : 'action=pull';
+      const url = SCRIPT_URL + (SCRIPT_URL.includes('?') ? '&' : '?') + query;
 
+      const response = await fetch(url, { method: 'GET', redirect: 'follow' });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
       const res = await response.json();
+      isPolling = false;
+
       if (res && res.status === 'success') {
-        this.clearQueue();
-        localStorage.setItem(LAST_SYNC_KEY, String(Date.now()));
-        isSyncing = false;
-        this.notifyStatus({ status: 'online', message: 'Sync complete' });
-        return { success: true, count: queue.length };
-      } else {
-        throw new Error(res.message || 'Server error during batch sync');
+        if (res.modified === false) {
+          // No changes detected in Google Sheets
+          return { modified: false };
+        }
+
+        // Changes detected or full pull returned
+        if (res.data) {
+          const newMod = res.lastModified ? Number(res.lastModified) : Date.now();
+          localStorage.setItem(LAST_MODIFIED_KEY, String(newMod));
+          localStorage.setItem(LAST_SYNC_KEY, String(Date.now()));
+          return { modified: true, data: res.data };
+        }
+      } else if (res && res.status === 'error' && supportsPollAction) {
+        // Remote script is older and does not know action=poll; fall back to action=pull
+        supportsPollAction = false;
+        return this.checkRemoteUpdates();
       }
+
+      return null;
     } catch (err) {
-      console.warn('Queue sync paused:', err.message);
-      isSyncing = false;
-      this.notifyStatus({ status: 'pending', message: `${queue.length} pending sync` });
-      return { success: false, error: err.message };
+      isPolling = false;
+      return null;
     }
   },
 
   /**
-   * Pull entire state from Google Sheets
+   * Start live background polling for Sheet edits
+   * Automatically adjusts frequency based on tab visibility.
+   */
+  startLivePolling(callback, intervalMs = 4000) {
+    liveUpdateCallback = callback;
+    if (pollTimer) clearInterval(pollTimer);
+
+    const runPoll = async () => {
+      // Don't poll while an outgoing push is in flight
+      if (isSyncing || this.getQueue().length > 0) return;
+
+      const update = await this.checkRemoteUpdates();
+      if (update && update.modified && update.data && liveUpdateCallback) {
+        liveUpdateCallback(update.data);
+      }
+    };
+
+    // Active polling interval
+    pollTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        runPoll();
+      }
+    }, intervalMs);
+
+    // Immediate sync when tab becomes visible or receives focus
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        runPoll();
+      }
+    });
+
+    window.addEventListener('focus', () => {
+      runPoll();
+    });
+
+    // Also trigger initial poll after 1s
+    setTimeout(runPoll, 1000);
+  },
+
+  stopLivePolling() {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = null;
+    liveUpdateCallback = null;
+  },
+
+  /**
+   * Pull entire state from Google Sheets on demand
    */
   async pullFromSheets() {
     if (!this.isConfigured()) {
@@ -217,7 +360,7 @@ export const Api = {
     }
 
     isSyncing = true;
-    this.notifyStatus();
+    this.notifyStatus({ status: 'syncing', message: 'Pulling from Google Sheets...' });
 
     try {
       const response = await fetch(SCRIPT_URL + (SCRIPT_URL.includes('?') ? '&' : '?') + 'action=pull', {
@@ -231,8 +374,10 @@ export const Api = {
       isSyncing = false;
 
       if (res && res.status === 'success' && res.data) {
-        localStorage.setItem(LAST_SYNC_KEY, String(Date.now()));
-        this.notifyStatus({ status: 'online', message: 'Updated from Sheets' });
+        const now = Date.now();
+        localStorage.setItem(LAST_SYNC_KEY, String(now));
+        localStorage.setItem(LAST_MODIFIED_KEY, String(res.lastModified || now));
+        this.notifyStatus({ status: 'online', message: 'Live Synced' });
         return { success: true, data: res.data };
       } else {
         throw new Error(res.message || 'Invalid data returned from Google Sheets');
@@ -256,7 +401,7 @@ export const Api = {
     }
 
     isSyncing = true;
-    this.notifyStatus();
+    this.notifyStatus({ status: 'syncing', message: 'Uploading all 7 tabs to Sheets...' });
 
     try {
       const response = await fetch(SCRIPT_URL, {
@@ -275,7 +420,9 @@ export const Api = {
 
       if (res && res.status === 'success') {
         this.clearQueue();
-        localStorage.setItem(LAST_SYNC_KEY, String(Date.now()));
+        const now = Date.now();
+        localStorage.setItem(LAST_SYNC_KEY, String(now));
+        localStorage.setItem(LAST_MODIFIED_KEY, String(now));
         this.notifyStatus({ status: 'online', message: 'All 7 tabs synced to Sheets' });
         return { success: true };
       } else {
@@ -292,7 +439,7 @@ export const Api = {
 window.addEventListener('online', () => {
   Api.notifyStatus();
   if (Api.isConfigured()) {
-    setTimeout(() => Api.processQueue(), 1200);
+    setTimeout(() => Api.processQueue(), 800);
   }
 });
 

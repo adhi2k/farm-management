@@ -3,7 +3,7 @@
  * Offline caching and Progressive Web App support
  */
 
-const CACHE_NAME = 'farm-manager-v6';
+const CACHE_NAME = 'farm-manager-v7';
 const STATIC_ASSETS = [
   './',
   './index.html',

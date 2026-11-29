@@ -18,6 +18,14 @@
  * 5. Copy the generated Web App URL and paste it into Farm Manager Settings!
  */
 
+// Simple Trigger: Fires immediately whenever ANY user manually edits ANY cell in the Google Sheet.
+// Sets 'last_modified' timestamp so the website discovers and applies changes within seconds.
+function onEdit(e) {
+  try {
+    PropertiesService.getScriptProperties().setProperty('last_modified', String(Date.now()));
+  } catch (err) {}
+}
+
 const SCHEMAS = {
   Users: ['id', 'username', 'pin', 'name', 'role'],
   Settings: ['key', 'value'],
@@ -157,7 +165,8 @@ function handlePushAll(ss, data) {
     writeSheetData(s, SCHEMAS.Tasks, data.tasks);
   }
 
-  return { status: 'success', message: 'All 7 tabs pushed successfully' };
+  PropertiesService.getScriptProperties().setProperty('last_modified', String(Date.now()));
+  return { status: 'success', message: 'All 7 tabs pushed successfully', lastModified: Date.now() };
 }
 
 function handleBatchSync(ss, items) {
@@ -207,17 +216,32 @@ function handleBatchSync(ss, items) {
     }
   });
 
-  return { status: 'success', message: `Processed ${items.length} queued operations` };
+  PropertiesService.getScriptProperties().setProperty('last_modified', String(Date.now()));
+  return { status: 'success', message: `Processed ${items.length} queued operations`, lastModified: Date.now() };
 }
 
 function doGet(e) {
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const action = e && e.parameter ? e.parameter.action : 'pull';
+    const since = e && e.parameter && e.parameter.since ? Number(e.parameter.since) : 0;
     let result;
 
-    if (action === 'pull') {
+    if (action === 'poll' || action === 'check_updates') {
+      const lastModProp = PropertiesService.getScriptProperties().getProperty('last_modified');
+      const lastMod = lastModProp ? Number(lastModProp) : Date.now();
+
+      // If client has latest version and no cell edits occurred, return fast 200 without reading sheets!
+      if (since && lastMod && since >= lastMod) {
+        result = { status: 'success', modified: false, lastModified: lastMod };
+      } else {
+        result = handlePull(ss);
+        result.modified = true;
+        result.lastModified = lastMod;
+      }
+    } else if (action === 'pull') {
       result = handlePull(ss);
+      result.lastModified = Number(PropertiesService.getScriptProperties().getProperty('last_modified') || Date.now());
     } else {
       result = { status: 'error', message: 'Unknown GET action' };
     }
