@@ -2286,7 +2286,7 @@ export function renderAppShell() {
   appRoot.innerHTML = `
     <!-- Balance Style App Header -->
     <header class="app-header">
-      <div class="user-profile" onclick="window.app.editProfileName()" title="Click to edit name">
+      <div class="user-profile" onclick="window.app.go('farm')" title="Open Settings & Profile" role="button" aria-label="Open Settings">
         <div class="user-avatar">${userInitial}</div>
         <div class="user-greeting">
           <span class="user-sub">${new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}</span>
