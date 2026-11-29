@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+.npm/
+
+# Logs & Environment
+*.log
+.env
+.env.local
+
+# Playwright & Testing
+.playwright-mcp/
+test-results/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+.vercel
+.env*

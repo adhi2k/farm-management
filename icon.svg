@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#46835a" />
+      <stop offset="100%" stop-color="#2c5a3b" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="128" fill="#f8f7f2" />
+  <circle cx="256" cy="256" r="200" fill="url(#grad)" />
+  <!-- Sprout Stem & Leaves -->
+  <path d="M256 360 C256 280 256 220 256 180" stroke="#ffffff" stroke-width="22" stroke-linecap="round" fill="none" />
+  <!-- Right Leaf -->
+  <path d="M256 220 C320 180 370 210 360 270 C310 280 265 245 256 220 Z" fill="#ebf3ec" />
+  <!-- Left Leaf -->
+  <path d="M256 260 C200 230 150 260 160 310 C200 320 245 290 256 260 Z" fill="#ebf3ec" />
+  <!-- Soil base mound -->
+  <path d="M190 380 Q256 350 322 380" stroke="#ffffff" stroke-width="18" stroke-linecap="round" fill="none" />
+</svg>

@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Farm Manager</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f5ef;--card:#fff;--tx:#1f2a1f;--mu:#667;--bd:#dcdccf;--ac:#2f7d3a;--bad:#c0392b;--c1:#3f9b4b;--c2:#d9483b;--c3:#e0a526;--c4:#8a5fb5;--c5:#2a8fb5;--c6:#c76f3a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141a14;--card:#1e261e;--tx:#e8eee6;--mu:#9aa89a;--bd:#33402f;--ac:#5cc06a;--bad:#ef6f61}}
+:root[data-theme="dark"]{--bg:#141a14;--card:#1e261e;--tx:#e8eee6;--mu:#9aa89a;--bd:#33402f;--ac:#5cc06a;--bad:#ef6f61}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:1100px;margin:auto;padding:12px}
+h1{font-size:21px;margin:4px 0 8px}h2{font-size:16px;margin:0 0 10px}
+nav{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px;position:sticky;top:env(safe-area-inset-top,0px);background:var(--bg);padding:6px 0;z-index:5}
+nav button{white-space:nowrap}nav button.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.kpi{background:var(--bg);border-radius:10px;padding:10px}.kpi b{display:block;font-size:18px}.kpi span{color:var(--mu);font-size:12px}
+label{display:block;font-size:12px;color:var(--mu)}
+input,select{width:100%;box-sizing:border-box;padding:7px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--tx);font:inherit}
+button{padding:7px 11px;border-radius:6px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);cursor:pointer;font:inherit}
+button.p{background:var(--ac);color:#fff;border-color:var(--ac)}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:640px}
+th,td{padding:6px;text-align:left;border-bottom:1px solid var(--bd);font-size:13px}th{color:var(--mu)}
+.pos{color:var(--ac)}.neg{color:var(--bad)}.mu{color:var(--mu)}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
+.gt{position:relative;height:22px;background:var(--bg);border-radius:4px;margin:4px 0}.gt i{position:absolute;top:2px;bottom:2px;border-radius:4px;font-size:10px;color:#fff;padding:0 4px;overflow:hidden;font-style:normal;white-space:nowrap}
+.beds{display:flex;height:120px;padding:6px;background:var(--bg);border-radius:8px;overflow-x:auto;gap:3px}.bed{flex:1 0 6px;display:flex;flex-direction:column;border-radius:2px;overflow:hidden}
+.warn{background:#f6e7c1;color:#5a4300;border-radius:8px;padding:8px;font-size:13px;margin:8px 0}
+svg text{fill:var(--mu);font-size:10px}
+</style></head><body><main>
+<h1>🌱 Farm Manager</h1><nav id="nav"></nav><div id="v"></div>
+<script>
+const $=i=>document.getElementById(i);
+const KEY='farmmgr2',COL=['var(--c1)','var(--c2)','var(--c3)','var(--c4)','var(--c5)','var(--c6)'];
+const T=()=>new Date().toISOString().slice(0,10);
+const D=(s,n)=>{const d=new Date(s+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
+const uid=()=>Math.random().toString(36).slice(2,9);
+const fm=n=>'₹'+Math.round(n).toLocaleString('en-IN');
+const PRE={Palak:[40,202,15,15],Tomato:[120,300,40,50],Radish:[45,180,30,10],'Snake gourd':[120,135,40,45]};
+const CATS=['Seed','Manure','Labour','Water','Pesticide','Transport','Equipment','Other'];
+const MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+let S=null,tab='dash',HD=T(),ALLT=false;
+try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+// plan = crop sown in batches: bpb beds every gap days, first harvest after `days`, then harvest daily for hw days
+const batches=p=>{const n=Math.ceil(p.beds/p.bpb),a=[];for(let i=0;i<n;i++){const sow=D(p.start,i*p.gap),hs=D(sow,p.days);a.push({i,beds:Math.min(p.bpb,p.beds-i*p.bpb),sow,hs,he:D(hs,p.hw-1)})}return a};
+const lf=()=>1-S.set.loss/100;
+const pend=p=>{const b=batches(p);return b[b.length-1].he};
+const pfirst=p=>batches(p)[0].hs;
+const pk=p=>p.beds*p.y*lf(),prev=p=>pk(p)*p.p;
+function addPlan(o,p){p.id=uid();o.plans.push(p);batches(p).forEach(b=>{o.tasks.push({id:uid(),pid:p.id,title:`Sow ${b.beds} beds – ${p.crop}`,date:b.sow,done:false});o.tasks.push({id:uid(),pid:p.id,title:`Harvest starts (${b.beds} beds) – ${p.crop}`,date:b.hs,done:false})})}
+if(!S){S={set:{acre:1,bw:3,bl:100,pw:1.5,nb:80,loss:30,lab:30000},plans:[],inc:[],exp:[],tasks:[]};
+Object.entries(PRE).forEach(([c,v])=>addPlan(S,{crop:c,beds:80,bpb:3,gap:3,start:D(T(),2),days:v[0],hw:v[3],y:v[1],p:v[2],cb:Math.round(v[1]*v[2]*.15)}))}
+if(!S.harv){S.harv=[];S.inc.forEach(x=>{if(x.hk){S.harv.push({id:uid(),date:x.date,crop:x.crop,kg:x.hk,note:''});delete x.hk}})}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const cur=()=>S.plans.map(p=>p.crop).filter((v,i,a)=>a.indexOf(v)==i);
+const colr=c=>COL[Math.max(0,cur().indexOf(c))%6];
+// expected harvest on a given day, grouped by crop (picked kg, sellable kg)
+const expOn=d=>{const m={};S.plans.forEach(p=>batches(p).forEach(b=>{if(b.hs<=d&&d<=b.he){const o=m[p.crop]=m[p.crop]||{pick:0,pr:p.p,bd:0};o.pick+=b.beds*p.y/p.hw;o.bd+=b.beds}}));return m};
+// iterate future expected sales: cb(date, ₹)
+const fut=cb=>{const t=T();S.plans.forEach(p=>batches(p).forEach(b=>{for(let j=0;j<p.hw;j++){const d=D(b.hs,j);if(d>=t)cb(d,b.beds*p.y/p.hw*lf()*p.p)}}))};
+const TABS=[['dash','Dashboard'],['harv','Daily harvest'],['plans','Crop schedule'],['inc','Income'],['exp','Expenses'],['tasks','Tasks'],['fc','Forecast'],['farm','Farm & backup']];
+function go(t){tab=t;$('nav').innerHTML=TABS.map(x=>`<button class="${x[0]==t?'on':''}" onclick="go('${x[0]}')">${x[1]}</button>`).join('');
+$('v').innerHTML=({dash,harv,plans,inc:()=>ledger('inc'),exp:()=>ledger('exp'),tasks,fc,farm})[t]()}
+const f=(id,l,v,t='text',x='')=>`<div><label>${l}</label><input id="${id}" type="${t}" value="${v??''}" ${x}></div>`;
+const g=id=>$(id).value;
+const sum=(a,k='amt')=>a.reduce((s,x)=>s+(x[k]||0),0);
+// ---- dashboard
+function dash(){const ti=sum(S.inc),te=sum(S.exp),now=T(),od=S.tasks.filter(t=>!t.done&&t.date<now).length;
+let f90=0;fut((d,v)=>{if(d<=D(now,90))f90+=v});
+const ex=expOn(now),sow={};S.plans.forEach(p=>batches(p).forEach(b=>{if(b.sow==now)sow[p.crop]=(sow[p.crop]||0)+b.beds}));
+const up=S.tasks.filter(t=>!t.done&&t.date<=D(now,7)).sort((a,b)=>a.date<b.date?-1:1).slice(0,8);
+const tk=Object.values(ex).reduce((s,x)=>s+x.pick,0);
+return `<div class="grid">${[['Income recorded',fm(ti)],['Expenses recorded',fm(te)],['Profit so far',`<span class="${ti-te<0?'neg':'pos'}">${fm(ti-te)}</span>`],['Expected sales, next 90 days',fm(f90)],['Overdue tasks',`<span class="${od?'neg':''}">${od}</span>`]].map(k=>`<div class="kpi"><span>${k[0]}</span><b>${k[1]}</b></div>`).join('')}</div>
+<div class="grid" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))">
+<div class="card"><h2>Today (${now})</h2><b>Sow:</b> ${Object.entries(sow).map(([c,n])=>`${c} ${n} beds`).join(', ')||'<span class="mu">nothing</span>'}<br><b>Harvest:</b> ${Object.entries(ex).map(([c,x])=>`${c} ~${Math.round(x.pick)} kg`).join(', ')||'<span class="mu">nothing yet</span>'}<p><button class="p" onclick="HD='${now}';go('harv')">Record today's harvest & sales</button></p></div>
+<div class="card"><h2>Tasks (next 7 days)</h2>${up.map(t=>`<div><input type="checkbox" style="width:auto" onchange="tg('${t.id}')"> ${t.title} <span class="mu ${t.date<now?'neg':''}">${t.date}</span></div>`).join('')||'<span class="mu">Nothing pending</span>'}</div></div>`}
+const tg=id=>{const t=S.tasks.find(x=>x.id==id);t.done=!t.done;save();go(tab)};
+// ---- daily harvest
+const kgOn=(d,c)=>sum(S.harv.filter(x=>x.date==d&&x.crop==c),'kg'),soldOn=(d,c)=>sum(S.inc.filter(x=>x.date==d&&x.crop==c),'kg');
+const lastPr=c=>{const x=S.inc.filter(y=>y.crop==c&&y.pr).sort((a,b)=>a.date<b.date?1:-1)[0];if(x)return x.pr;const p=S.plans.find(y=>y.crop==c);return p?p.p:0};
+let HR=[];
+function harv(){const d=HD,e=expOn(d),pks=S.harv.filter(x=>x.date==d),sl=S.inc.filter(x=>x.date==d);
+HR=[...new Set([...Object.keys(e),...pks.map(x=>x.crop),...sl.map(x=>x.crop).filter(Boolean)])];
+const tp=sum(pks,'kg'),ts=sum(sl,'kg'),ti=sum(sl),pend=sum(S.inc.filter(x=>x.paid===false)),buy=[...new Set(S.inc.map(x=>x.buyer).filter(Boolean))];
+const dm={},ct={},bt={};const z=(o,k)=>o[k]=o[k]||{p:0,s:0,a:0};
+S.harv.forEach(x=>{z(dm,x.date).p+=x.kg;z(ct,x.crop).p+=x.kg});
+S.inc.forEach(x=>{const m=z(dm,x.date);m.s+=x.kg;m.a+=x.amt;if(x.crop){const c=z(ct,x.crop);c.s+=x.kg;c.a+=x.amt}if(x.buyer){const u=z(bt,x.buyer);u.s+=x.kg;u.a+=x.amt}});
+const days=Object.keys(dm).sort().reverse().slice(0,14),opts=cur().map(x=>`<option>${x}`).join('');
+return `<div class="card"><h2>Daily harvest & sales</h2>
+<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:end"><button onclick="HD=D(HD,-1);go('harv')">◀</button><div><label>Date</label><input type="date" value="${d}" onchange="HD=this.value||T();go('harv')"></div><button onclick="HD=D(HD,1);go('harv')">▶</button><button onclick="HD=T();go('harv')">Today</button></div>
+<div class="grid" style="margin-top:12px">${[['Picked',Math.round(tp)+' kg'],['Sold',Math.round(ts)+' kg'],['Left / wastage',`<span class="${tp-ts<0?'neg':''}">${Math.round(tp-ts)} kg</span>`],['Sales income',fm(ti)],['Payments pending (all days)',`<span class="${pend?'neg':''}">${fm(pend)}</span>`]].map(k=>`<div class="kpi"><span>${k[0]}</span><b>${k[1]}</b></div>`).join('')}</div></div>
+<div class="card scroll"><h2>Crops today</h2><table><tr><th>Crop</th><th>Beds in harvest</th><th>Expected pick</th><th>Picked</th><th>Sold</th><th>Left</th><th></th></tr>
+${HR.map((c,i)=>{const x=e[c]||{pick:0,bd:0},p=kgOn(d,c),sd=soldOn(d,c);return `<tr><td><i class="dot" style="background:${colr(c)}"></i>${c}</td><td>${x.bd||'–'}</td><td>${Math.round(x.pick)} kg</td><td>${Math.round(p)}</td><td>${Math.round(sd)}</td><td class="${p-sd<0?'neg':''}">${Math.round(p-sd)}</td><td>${x.pick&&!p?`<button onclick="pickQ(${i})">Pick expected</button> `:''}<button onclick="sellQ(${i})">Sell</button></td></tr>`}).join('')||'<tr><td colspan="7" class="mu">No crop is in its harvest window on this date. Add picking or sales below for any crop.</td></tr>'}</table></div>
+<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
+<div class="card"><h2>➕ Record picking</h2><div class="grid"><div><label>Crop</label><input id="pc" list="hl" placeholder="crop"></div>${f('pkg','Picked kg','','number','step=any')}${f('pn','Note','')}</div><datalist id="hl">${opts}</datalist><p><button class="p" onclick="addPick()">Add picking</button></p></div>
+<div class="card" id="sf"><h2>💰 Record sale</h2><div class="grid"><div><label>Crop</label><input id="sc" list="hl" onchange="fillSale()" placeholder="crop"></div>${f('sk','Sold kg','','number','step=any')}${f('sp','Price ₹/kg','','number','step=any')}<div><label>Sold to</label><input id="sb" list="bl" placeholder="market / shop"></div><div><label>Payment</label><select id="sst"><option>Paid</option><option>Pending</option></select></div></div><datalist id="bl">${buy.map(x=>`<option>${x}`).join('')}</datalist><p><button class="p" onclick="addSale()">Add sale</button></p></div></div>
+<div class="card scroll"><h2>Picked on ${d}</h2><table style="min-width:420px"><tr><th>Crop</th><th>Kg</th><th>Note</th><th></th></tr>${pks.map(x=>`<tr><td>${x.crop}</td><td>${x.kg}</td><td>${x.note||''}</td><td><button onclick="edH('${x.id}')">Edit</button> <button onclick="delH('${x.id}')">✕</button></td></tr>`).join('')||'<tr><td colspan="4" class="mu">Nothing recorded</td></tr>'}</table>
+<h2 style="margin-top:14px">Sold on ${d}</h2><table><tr><th>Crop</th><th>Kg</th><th>₹/kg</th><th>Amount</th><th>Sold to</th><th>Payment</th><th></th></tr>${sl.map(x=>`<tr><td>${x.crop||'–'}</td><td>${x.kg}</td><td>${x.pr}</td><td>${fm(x.amt)}</td><td>${x.buyer||x.note||''}</td><td>${x.paid===false?`<button onclick="payS('${x.id}')">Pending – mark paid</button>`:'Paid'}</td><td><button onclick="edS('${x.id}')">Edit</button> <button onclick="delS('${x.id}')">✕</button></td></tr>`).join('')||'<tr><td colspan="7" class="mu">Nothing recorded</td></tr>'}</table></div>
+<div class="card scroll"><h2>Last 14 recorded days</h2><table style="min-width:460px"><tr><th>Date</th><th>Picked</th><th>Sold</th><th>Left</th><th>Income</th></tr>${days.map(x=>`<tr style="cursor:pointer" onclick="HD='${x}';go('harv')"><td>${x}</td><td>${Math.round(dm[x].p)}</td><td>${Math.round(dm[x].s)}</td><td>${Math.round(dm[x].p-dm[x].s)}</td><td>${fm(dm[x].a)}</td></tr>`).join('')}</table></div>
+<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))"><div class="card scroll"><h2>By crop (all time)</h2><table style="min-width:300px"><tr><th>Crop</th><th>Picked</th><th>Sold</th><th>Avg ₹/kg</th><th>Income</th></tr>${Object.entries(ct).map(([c,x])=>`<tr><td>${c}</td><td>${Math.round(x.p)}</td><td>${Math.round(x.s)}</td><td>${x.s?(x.a/x.s).toFixed(1):'–'}</td><td>${fm(x.a)}</td></tr>`).join('')}</table></div>
+<div class="card scroll"><h2>By buyer</h2><table style="min-width:260px"><tr><th>Buyer</th><th>Kg</th><th>Amount</th></tr>${Object.entries(bt).map(([c,x])=>`<tr><td>${c}</td><td>${Math.round(x.s)}</td><td>${fm(x.a)}</td></tr>`).join('')||'<tr><td colspan="3" class="mu">No buyers yet</td></tr>'}</table></div></div>`}
+function pickQ(i){const c=HR[i],x=expOn(HD)[c];S.harv.push({id:uid(),date:HD,crop:c,kg:Math.round(x.pick),note:'expected'});save();go('harv')}
+function sellQ(i){$('sc').value=HR[i];fillSale();$('sf').scrollIntoView({behavior:'smooth'});$('sk').focus()}
+function fillSale(){const c=g('sc').trim();$('sk').value=Math.max(0,Math.round(kgOn(HD,c)-soldOn(HD,c)))||'';$('sp').value=lastPr(c)||''}
+function addPick(){const c=g('pc').trim(),k=+g('pkg');if(!c||!(k>0))return alert('Enter crop and kg');S.harv.push({id:uid(),date:HD,crop:c,kg:k,note:g('pn')});save();go('harv')}
+function addSale(){const c=g('sc').trim(),k=+g('sk'),p=+g('sp');if(!c||!(k>0)||!(p>=0)||g('sp')==='')return alert('Enter crop, kg and price');
+const left=kgOn(HD,c)-soldOn(HD,c);if(k>left+.001&&!confirm(`Only ${Math.round(left)} kg picked and unsold for ${c} on this date. Record ${k} kg anyway?`))return;
+S.inc.push({id:uid(),date:HD,crop:c,cat:'Sale',kg:k,pr:p,amt:k*p,buyer:g('sb').trim(),paid:g('sst')=='Paid'});save();go('harv')}
+function edH(id){const x=S.harv.find(y=>y.id==id),v=prompt('Picked kg',x.kg);if(v===null||!(+v>0))return;x.kg=+v;save();go('harv')}
+function edS(id){const x=S.inc.find(y=>y.id==id),k=prompt('Sold kg',x.kg);if(k===null)return;const p=prompt('Price ₹/kg',x.pr);if(p===null)return;x.kg=+k;x.pr=+p;x.amt=x.kg*x.pr;save();go('harv')}
+const delH=id=>{if(confirm('Delete?')){S.harv=S.harv.filter(x=>x.id!=id);save();go('harv')}};
+const delS=id=>{if(confirm('Delete?')){S.inc=S.inc.filter(x=>x.id!=id);save();go('harv')}};
+const payS=id=>{S.inc.find(x=>x.id==id).paid=true;save();go('harv')};
+// ---- crop plans
+function plans(){const now=T(),a=now.slice(0,7)+'-01',span=365;
+const gt=S.plans.map(p=>{const s=new Date(p.start),l=Math.max(0,(s-new Date(a))/864e5/span*100),w=(new Date(pend(p))-s)/864e5/span*100;return `<div class="gt" title="${p.crop}: sow ${p.start} → last harvest ${pend(p)}"><i style="left:${l}%;width:${Math.max(1,Math.min(w,100-l))}%;background:${colr(p.crop)}">${p.crop}</i></div>`}).join('');
+const logged=c=>sum(S.inc.filter(x=>x.crop==c),'kg');
+return `<div class="card"><h2>Add crop plan (staggered sowing)</h2><div class="grid">
+<div><label>Crop</label><input id="c" list="pl" onchange="pre()"><datalist id="pl">${Object.keys(PRE).map(k=>`<option>${k}`).join('')}</datalist></div>
+${f('b','Total beds',80,'number')}${f('bp','Beds per sowing',3,'number')}${f('gp','Days between sowings',3,'number')}${f('s','First sowing date',D(now,2),'date')}${f('d','Days to first harvest',90,'number')}${f('hw','Harvest days per sowing',20,'number')}${f('y','Yield kg / bed (whole harvest)',100,'number')}${f('p','Price ₹/kg',30,'number')}${f('cb','Input cost ₹/bed',0,'number')}</div>
+<p class="mu">Example: 3 beds every 3 days, first harvest after 40 days, then picked daily for 15 days. Sowing, harvest-start tasks and the daily harvest list are created automatically.</p>
+<p><button class="p" onclick="addP()">Add plan</button></p></div>
+<div class="card"><h2>12-month timeline</h2>${gt||'<span class="mu">No plans</span>'}</div>
+<div class="card scroll"><table style="min-width:820px"><tr><th>Crop</th><th>Beds</th><th>Sowings</th><th>Sowing dates</th><th>Harvest from → to</th><th>Expected sales kg</th><th>Expected income</th><th>Sold so far kg</th><th></th></tr>
+${S.plans.slice().sort((x,y)=>x.start<y.start?-1:1).map(p=>{const b=batches(p);return `<tr><td><i class="dot" style="background:${colr(p.crop)}"></i>${p.crop}</td><td>${p.beds}</td><td>${b.length} × ${p.bpb}</td><td>${p.start} → ${b[b.length-1].sow}</td><td>${pfirst(p)} → ${pend(p)} ${pend(p)<now?'✅':''}</td><td>${Math.round(pk(p))}</td><td>${fm(prev(p))}</td><td>${Math.round(logged(p.crop))}</td><td><button onclick="delP('${p.id}')">✕</button></td></tr>`}).join('')}</table></div>`}
+function pre(){const v=PRE[g('c')];if(v){$('d').value=v[0];$('y').value=v[1];$('p').value=v[2];$('hw').value=v[3];$('cb').value=Math.round(v[1]*v[2]*.15)}}
+function addP(){const c=g('c').trim();if(!c)return alert('Enter crop name');
+addPlan(S,{crop:c,beds:+g('b'),bpb:Math.max(1,+g('bp')),gap:Math.max(0,+g('gp')),start:g('s'),days:+g('d')||1,hw:Math.max(1,+g('hw')),y:+g('y'),p:+g('p'),cb:+g('cb')});save();go('plans')}
+function delP(id){if(!confirm('Delete plan and its tasks?'))return;S.plans=S.plans.filter(p=>p.id!=id);S.tasks=S.tasks.filter(t=>t.pid!=id);save();go('plans')}
+// ---- income / expenses
+function ledger(k){const L=S[k],isI=k=='inc',tot=sum(L),bc={};L.forEach(x=>bc[x.cat||'Sale']=(bc[x.cat||'Sale']||0)+x.amt);
+return `<div class="card"><h2>${isI?'Add income':'Add expense'}</h2><div class="grid">${f('dt','Date',T(),'date')}
+<div><label>Crop (optional)</label><input id="cr" list="pl2"><datalist id="pl2">${cur().map(x=>`<option>${x}`).join('')}</datalist></div>
+${isI?f('kg','Kg sold',0,'number')+f('pr','Price ₹/kg',0,'number'):`<div><label>Category</label><select id="ct">${CATS.map(x=>`<option>${x}`).join('')}</select></div>${f('am','Amount ₹',0,'number')}`}${f('nt','Note','')}</div>
+<p><button class="p" onclick="addL('${k}')">Add</button></p></div>
+<div class="card"><h2>Total ${fm(tot)}</h2><div class="mu" style="margin-bottom:8px">${Object.entries(bc).map(([a,b])=>`${a}: ${fm(b)}`).join(' · ')}</div>
+<div class="scroll"><table><tr><th>Date</th><th>Crop</th>${isI?'<th>Sold kg</th><th>₹/kg</th><th>Sold to</th>':'<th>Category</th>'}<th>Amount</th><th>Note</th><th></th></tr>
+${L.slice().sort((a,b)=>a.date<b.date?1:-1).map(x=>`<tr><td>${x.date}</td><td>${x.crop||''}</td>${isI?`<td>${x.kg}</td><td>${x.pr}</td><td>${x.buyer||''}</td>`:`<td>${x.cat}</td>`}<td>${fm(x.amt)}</td><td>${x.note||''}</td><td><button onclick="delL('${k}','${x.id}')">✕</button></td></tr>`).join('')}</table></div></div>`}
+function addL(k){const o={id:uid(),date:g('dt'),crop:g('cr'),note:g('nt')};if(k=='inc'){o.cat='Sale';o.buyer=g('nt');o.kg=+g('kg');o.pr=+g('pr');o.amt=o.kg*o.pr}else{o.cat=g('ct');o.amt=+g('am')}
+if(!o.amt)return alert('Enter an amount');S[k].push(o);save();go(k)}
+function delL(k,id){S[k]=S[k].filter(x=>x.id!=id);save();go(k)}
+// ---- tasks
+function tasks(){const now=T(),lim=D(now,14),L=S.tasks.filter(t=>ALLT||t.done&&0||(!t.done&&t.date<=lim)||(t.done&&t.date>=D(now,-3)&&t.date<=lim));
+return `<div class="card"><h2>Add task</h2><div class="grid">${f('tt','Task','')}${f('td','Date',now,'date')}
+<div><label>Crop (optional)</label><input id="tc" list="pl2"><datalist id="pl2">${cur().map(x=>`<option>${x}`).join('')}</datalist></div></div><p><button class="p" onclick="addT()">Add task</button> <button onclick="ALLT=!ALLT;go('tasks')">${ALLT?'Show next 14 days':'Show all tasks ('+S.tasks.length+')'}</button></p></div>
+<div class="card scroll"><table><tr><th></th><th>Task</th><th>Date</th><th></th></tr>${L.sort((a,b)=>(a.done-b.done)||(a.date<b.date?-1:1)).map(t=>`<tr style="${t.done?'opacity:.5;text-decoration:line-through':''}"><td><input type="checkbox" style="width:auto" ${t.done?'checked':''} onchange="tg('${t.id}')"></td><td>${t.title}</td><td class="${!t.done&&t.date<now?'neg':''}">${t.date}</td><td><button onclick="S.tasks=S.tasks.filter(x=>x.id!='${t.id}');save();go('tasks')">✕</button></td></tr>`).join('')}</table></div>`}
+function addT(){if(!g('tt'))return;S.tasks.push({id:uid(),title:g('tt')+(g('tc')?' – '+g('tc'):''),date:g('td'),done:false});save();go('tasks')}
+// ---- forecast
+function fc(){const now=T(),m0=new Date(now.slice(0,7)+'-01T00:00:00Z'),rows=[];let cum=0;
+const pin={},pex={};fut((d,v)=>{pin[d.slice(0,7)]=(pin[d.slice(0,7)]||0)+v});
+S.plans.forEach(p=>batches(p).forEach(b=>{if(b.sow>=now)pex[b.sow.slice(0,7)]=(pex[b.sow.slice(0,7)]||0)+b.beds*p.cb}));
+for(let i=0;i<12;i++){const d=new Date(Date.UTC(m0.getUTCFullYear(),m0.getUTCMonth()+i,1)),k=d.toISOString().slice(0,7);
+const ai=sum(S.inc.filter(x=>x.date.startsWith(k))),ae=sum(S.exp.filter(x=>x.date.startsWith(k))),pi=pin[k]||0,pe=pex[k]||0;
+const hasLab=S.exp.some(x=>x.date.startsWith(k)&&x.cat=='Labour'),lab=hasLab?0:S.set.lab,I=ai+pi,E=ae+pe+lab;cum+=I-E;rows.push({l:MN[d.getUTCMonth()]+' '+String(d.getUTCFullYear()).slice(2),ai,ae,pi,pe,lab,I,E,n:I-E,cum})}
+const mx=Math.max(1,...rows.map(r=>Math.max(r.I,r.E,r.cum))),mn=Math.min(0,...rows.map(r=>r.cum)),W=720,H=250,Lf=48,y=v=>10+(H-40)*(1-(v-mn)/(mx-mn||1)),bw=(W-Lf)/12;
+let s='';for(let q=0;q<=4;q++){const v=mn+(mx-mn)*q/4;s+=`<line x1="${Lf}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--bd)"/><text x="2" y="${y(v)+3}">${(v/1000).toFixed(0)}k</text>`}
+rows.forEach((r,i)=>{const x=Lf+i*bw+3,z=y(0);s+=`<rect x="${x}" y="${y(r.I)}" width="${bw/2-4}" height="${z-y(r.I)}" fill="var(--c1)"/><rect x="${x+bw/2-3}" y="${y(r.E)}" width="${bw/2-4}" height="${z-y(r.E)}" fill="var(--c2)"/><text x="${x+4}" y="${H-12}">${r.l}</text>`});
+s+='<polyline fill="none" stroke="var(--c3)" stroke-width="2.5" points="'+rows.map((r,i)=>`${Lf+i*bw+bw/2},${y(r.cum)}`).join(' ')+'"/>';
+const tI=sum(rows,'I'),tE=sum(rows,'E'),low=Math.min(...rows.map(r=>r.cum));
+return `<div class="grid">${[['12-month income',fm(tI)],['12-month expenses',fm(tE)],['12-month net',`<span class="${tI-tE<0?'neg':'pos'}">${fm(tI-tE)}</span>`],['Peak cash needed',low<0?fm(-low):'₹0']].map(k=>`<div class="kpi"><span>${k[0]}</span><b>${k[1]}</b></div>`).join('')}</div>
+<div class="card" style="margin-top:14px"><h2>Monthly forecast</h2><div class="scroll"><svg viewBox="0 0 720 250" width="100%" style="min-width:620px">${s}</svg></div>
+<span class="mu"><i class="dot" style="background:var(--c1)"></i>Income <i class="dot" style="background:var(--c2)"></i>Expenses <i class="dot" style="background:var(--c3)"></i>Cumulative. Forecast = recorded entries + planned harvests (after losses) + input costs at each sowing + monthly labour.</span>
+<div class="scroll" style="margin-top:10px"><table><tr><th>Month</th><th>Recorded in</th><th>Planned in</th><th>Recorded out</th><th>Planned out</th><th>Labour</th><th>Net</th><th>Cumulative</th></tr>${rows.map(r=>`<tr><td>${r.l}</td><td>${fm(r.ai)}</td><td>${fm(r.pi)}</td><td>${fm(r.ae)}</td><td>${fm(r.pe)}</td><td>${fm(r.lab)}</td><td class="${r.n<0?'neg':'pos'}">${fm(r.n)}</td><td class="${r.cum<0?'neg':''}">${fm(r.cum)}</td></tr>`).join('')}</table></div></div>`}
+// ---- farm & backup
+function farm(){const s=S.set,a=s.acre*43560,ba=s.bw*s.bl*s.nb,pa=s.pw*s.bl*(s.nb+1),mb=Math.floor((a-s.pw*s.bl)/((s.bw+s.pw)*s.bl)),now=T();
+const act=S.plans.filter(p=>p.start<=now&&hv(p)>=now),n=Math.min(s.nb,300);
+return `<div class="card"><h2>Farm settings</h2><div class="grid">${[['acre','Acres'],['bw','Bed width ft'],['bl','Bed length ft'],['pw','Pathway ft'],['nb','Beds'],['loss','Losses %'],['lab','Labour ₹/month']].map(x=>f('s_'+x[0],x[1],s[x[0]],'number')).join('')}</div>
+<p><button class="p" onclick="['acre','bw','bl','pw','nb','loss','lab'].forEach(k=>S.set[k]=+g('s_'+k));save();go('farm')">Save settings</button></p>
+<div class="grid"><div class="kpi"><span>Bed area</span><b>${ba.toLocaleString('en-IN')} sq ft</b></div><div class="kpi"><span>Pathways</span><b>${pa.toLocaleString('en-IN')} sq ft</b></div><div class="kpi"><span>Free land</span><b>${Math.round(a-ba-pa).toLocaleString('en-IN')} sq ft</b></div><div class="kpi"><span>Max beds</span><b>${mb}</b></div></div>
+${s.nb>mb?'<div class="warn">More beds than land allows.</div>':''}</div>
+<div class="card"><h2>Bed map today (crops growing now)</h2><div class="beds">${Array.from({length:n},(_,i)=>`<div class="bed">${act.map(p=>`<div style="flex:${i<p.beds?1:0};background:${colr(p.crop)}"></div>`).join('')}</div>`).join('')}</div>
+<div class="mu" style="margin-top:6px">${act.map(p=>`<i class="dot" style="background:${colr(p.crop)}"></i>${p.crop} (${p.beds} beds) `).join('')||'No crops growing today'}</div></div>
+<div class="card"><h2>Backup</h2><p class="mu">Data is stored in this browser only. Export regularly.</p>
+<button onclick="ex()">Export JSON</button> <label style="display:inline-block"><input type="file" accept=".json" onchange="im(this)" style="width:auto"></label> <button onclick="if(confirm('Delete all data?')){localStorage.removeItem(KEY);location.reload()}">Reset</button></div>`}
+function ex(){const a=document.createElement('a');a.href='data:application/json,'+encodeURIComponent(JSON.stringify(S));a.download='farm-data.json';a.click()}
+function im(el){const r=new FileReader();r.onload=()=>{try{S=JSON.parse(r.result);save();go('farm')}catch(e){alert('Invalid file')}};r.readAsText(el.files[0])}
+go('dash');
+</script></main></body></html>
