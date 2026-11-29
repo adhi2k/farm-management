@@ -3,7 +3,7 @@
  * Offline caching and Progressive Web App support
  */
 
-const CACHE_NAME = 'farm-manager-v3';
+const CACHE_NAME = 'farm-manager-v6';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -60,35 +60,21 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // For static assets: Cache First with background revalidation
+  // For static assets: Network-First with Cache fallback for true offline support
   event.respondWith(
-    caches.match(event.request).then(cachedResponse => {
-      if (cachedResponse) {
-        // Fetch fresh copy in background to update cache for next time
-        fetch(event.request).then(networkResponse => {
-          if (networkResponse && networkResponse.status === 200) {
-            caches.open(CACHE_NAME).then(cache => {
-              cache.put(event.request, networkResponse);
-            });
-          }
-        }).catch(() => {/* Offline, ignore */});
-
-        return cachedResponse;
-      }
-
-      // If not in cache, fetch from network
-      return fetch(event.request).then(networkResponse => {
-        if (!networkResponse || networkResponse.status !== 200 || networkResponse.type !== 'basic') {
-          return networkResponse;
+    fetch(event.request)
+      .then(networkResponse => {
+        if (networkResponse && networkResponse.status === 200) {
+          const responseToCache = networkResponse.clone();
+          caches.open(CACHE_NAME).then(cache => {
+            cache.put(event.request, responseToCache);
+          });
         }
-
-        const responseToCache = networkResponse.clone();
-        caches.open(CACHE_NAME).then(cache => {
-          cache.put(event.request, responseToCache);
-        });
-
         return networkResponse;
-      });
-    })
+      })
+      .catch(() => {
+        // Offline: Return from cache
+        return caches.match(event.request);
+      })
   );
 });

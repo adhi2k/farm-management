@@ -265,9 +265,13 @@ export function initState() {
     currentUser = null;
   }
 
-  if (!currentUser && S.users && S.users.length > 0) {
-    currentUser = S.users[0];
-    localStorage.setItem(USER_KEY, JSON.stringify(currentUser));
+  // If session exists, sync with latest user attributes in S.users
+  if (currentUser && Array.isArray(S.users)) {
+    const fresh = S.users.find(u => String(u.id) === String(currentUser.id) || String(u.username || '').toLowerCase() === String(currentUser.username || '').toLowerCase());
+    if (fresh) {
+      currentUser = { ...currentUser, ...fresh };
+      localStorage.setItem(USER_KEY, JSON.stringify(currentUser));
+    }
   }
 }
 
@@ -392,12 +396,175 @@ export function editProfileName() {
     currentUser.name = name.trim();
     localStorage.setItem(USER_KEY, JSON.stringify(currentUser));
     if (S?.users) {
-      const u = S.users.find(x => x.id === currentUser.id);
-      if (u) u.name = currentUser.name;
+      const u = S.users.find(x => String(x.id) === String(currentUser.id) || String(x.username || '').toLowerCase() === String(currentUser.username || '').toLowerCase());
+      if (u) {
+        u.name = currentUser.name;
+        Api.enqueue('update', 'users', u);
+      }
       save();
     }
     renderAppShell();
     showToast(`Name updated to ${currentUser.name}`);
+  }
+}
+
+// Change User PIN
+export function changeUserPin() {
+  const newPin = prompt('Enter a new 4-digit security PIN:');
+  if (newPin && newPin.trim()) {
+    const cleanPin = newPin.trim();
+    currentUser.pin = cleanPin;
+    localStorage.setItem(USER_KEY, JSON.stringify(currentUser));
+    if (S?.users) {
+      const u = S.users.find(x => String(x.id) === String(currentUser.id) || String(x.username || '').toLowerCase() === String(currentUser.username || '').toLowerCase());
+      if (u) {
+        u.pin = cleanPin;
+        Api.enqueue('update', 'users', u);
+      }
+      save();
+    }
+    showToast('PIN successfully updated and queued for Google Sheets!');
+    go('farm');
+  }
+}
+
+// Open modal to add a new user
+export function addUserModal() {
+  const idEl = $('modal-u-id');
+  const nameEl = $('modal-u-name');
+  const userEl = $('modal-u-user');
+  const pinEl = $('modal-u-pin');
+  const roleEl = $('modal-u-role');
+  const titleEl = $('modal-u-title');
+
+  if (idEl) idEl.value = '';
+  if (nameEl) nameEl.value = '';
+  if (userEl) userEl.value = '';
+  if (pinEl) pinEl.value = '';
+  if (roleEl) roleEl.value = 'farmer';
+  if (titleEl) titleEl.textContent = 'Add Authorized Sheet User';
+
+  openModal('modal-user-edit');
+}
+
+// Open modal to edit an existing user
+export function editUserModal(userId) {
+  const user = (S?.users || []).find(u => String(u.id) === String(userId));
+  if (!user) return;
+
+  const idEl = $('modal-u-id');
+  const nameEl = $('modal-u-name');
+  const userEl = $('modal-u-user');
+  const pinEl = $('modal-u-pin');
+  const roleEl = $('modal-u-role');
+  const titleEl = $('modal-u-title');
+
+  if (idEl) idEl.value = user.id;
+  if (nameEl) nameEl.value = user.name || '';
+  if (userEl) userEl.value = user.username || '';
+  if (pinEl) pinEl.value = user.pin || '';
+  if (roleEl) roleEl.value = user.role || 'farmer';
+  if (titleEl) titleEl.textContent = 'Edit Sheet User';
+
+  openModal('modal-user-edit');
+}
+
+// Save user from modal
+export function saveUserModal() {
+  const id = ($('modal-u-id')?.value || '').trim();
+  const name = ($('modal-u-name')?.value || '').trim();
+  const username = ($('modal-u-user')?.value || '').trim();
+  const pin = ($('modal-u-pin')?.value || '').trim();
+  const role = ($('modal-u-role')?.value || 'farmer').trim();
+
+  if (!name || !username || !pin) {
+    alert('Please fill in Name, Username, and Security PIN.');
+    return;
+  }
+
+  if (!Array.isArray(S.users)) S.users = [];
+
+  if (id) {
+    // Update existing user
+    const idx = S.users.findIndex(u => String(u.id) === String(id));
+    if (idx !== -1) {
+      S.users[idx] = { ...S.users[idx], name, username, pin, role };
+      Api.enqueue('update', 'users', S.users[idx]);
+      if (currentUser && (String(currentUser.id) === String(id) || String(currentUser.username).toLowerCase() === username.toLowerCase())) {
+        currentUser = { ...currentUser, name, username, pin, role };
+        localStorage.setItem(USER_KEY, JSON.stringify(currentUser));
+      }
+    }
+  } else {
+    // Check if username already exists
+    const exists = S.users.some(u => String(u.username || '').toLowerCase() === username.toLowerCase());
+    if (exists) {
+      alert(`Username "${username}" is already taken. Please choose another username.`);
+      return;
+    }
+    const newUser = {
+      id: 'u_' + uid(),
+      username,
+      pin,
+      name,
+      role
+    };
+    S.users.push(newUser);
+    Api.enqueue('add', 'users', newUser);
+  }
+
+  save();
+  closeModal('modal-user-edit');
+  showToast('User saved and synced to Google Sheet!');
+  go('farm');
+}
+
+// Delete user
+export function deleteUser(userId) {
+  const user = (S?.users || []).find(u => String(u.id) === String(userId));
+  if (!user) return;
+
+  if (currentUser && (String(currentUser.id) === String(user.id) || String(currentUser.username).toLowerCase() === String(user.username).toLowerCase())) {
+    alert('You cannot delete your own currently logged-in account.');
+    return;
+  }
+
+  if (!confirm(`Are you sure you want to remove user "${user.name || user.username}"?\nThis will delete them from your Google Sheet Users tab as well.`)) {
+    return;
+  }
+
+  S.users = S.users.filter(u => String(u.id) !== String(userId));
+  Api.enqueue('delete', 'users', { id: userId });
+  save();
+  showToast('User removed from sheet.');
+  go('farm');
+}
+
+// Sync users specifically from Google Sheets
+export async function syncUsersFromGoogleSheets() {
+  if (!Api.isConfigured()) {
+    alert('Google Apps Script URL is not configured yet. Paste your URL in Settings.');
+    return;
+  }
+  try {
+    showToast('Syncing users with Google Sheet...');
+    const result = await Api.pullFromSheets();
+    if (result?.data?.users && Array.isArray(result.data.users)) {
+      S.users = result.data.users;
+      save();
+      // If current user is in the sheet, update their profile
+      if (currentUser) {
+        const matching = S.users.find(u => String(u.username || '').toLowerCase() === String(currentUser.username || '').toLowerCase());
+        if (matching) {
+          currentUser = { ...currentUser, ...matching };
+          localStorage.setItem(USER_KEY, JSON.stringify(currentUser));
+        }
+      }
+      showToast(`Updated ${result.data.users.length} users from Google Sheet!`);
+      go('farm');
+    }
+  } catch (err) {
+    alert('User sync failed: ' + err.message);
   }
 }
 
@@ -1010,8 +1177,11 @@ function viewFarm() {
     <!-- User Profile Card -->
     <div class="card">
       <div class="card-header">
-        <h2>Farmer Profile</h2>
-        <button class="btn btn-sm btn-primary" onclick="window.app.editProfileName()">Edit Name</button>
+        <h2>Active User Profile</h2>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-sm btn-primary" onclick="window.app.editProfileName()">Edit Name</button>
+          <button class="btn btn-sm" onclick="window.app.changeUserPin()">Change PIN</button>
+        </div>
       </div>
       <div class="grid-2">
         <div class="kpi">
@@ -1020,8 +1190,59 @@ function viewFarm() {
         </div>
         <div class="kpi">
           <span>Login Username</span>
-          <b>${currentUser?.username || 'admin'}</b>
+          <b>@${currentUser?.username || 'admin'}</b>
         </div>
+        <div class="kpi">
+          <span>Role</span>
+          <b style="text-transform:capitalize;">${currentUser?.role || 'Admin'}</b>
+        </div>
+        <div class="kpi">
+          <span>Status</span>
+          <b style="color:var(--ac-primary);">Active Session</b>
+        </div>
+      </div>
+    </div>
+
+    <!-- Team & Sheet Users Management -->
+    <div class="card">
+      <div class="card-header">
+        <h2>Authorized Users (Google Sheet "Users" Tab)</h2>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-sm btn-primary" onclick="window.app.addUserModal()">+ Add User</button>
+          <button class="btn btn-sm" onclick="window.app.syncUsersFromGoogleSheets()">Sync Sheet Users</button>
+        </div>
+      </div>
+      <p class="mu" style="font-size:13px;line-height:1.5;margin:0 0 16px 0;">
+        Users listed in your Google Sheet <b>Users</b> tab can log into Farm Manager from any mobile device or laptop with their Username and PIN.
+      </p>
+
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        ${(S?.users || []).map(u => {
+          const isCurrent = currentUser && (String(currentUser.id) === String(u.id) || String(currentUser.username || '').toLowerCase() === String(u.username || '').toLowerCase());
+          const initial = (u.name || u.username || 'FM').split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() || 'FM';
+          return `
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:var(--surface-muted);border:1px solid var(--border);border-radius:12px;">
+              <div style="display:flex;align-items:center;gap:12px;">
+                <div style="width:38px;height:38px;border-radius:50%;background:var(--ac-soft);color:var(--ac-text);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;">
+                  ${initial}
+                </div>
+                <div>
+                  <div style="font-weight:600;font-size:14px;display:flex;align-items:center;gap:6px;">
+                    ${u.name || u.username}
+                    ${isCurrent ? '<span class="badge badge-paid" style="font-size:10px;padding:2px 6px;">You</span>' : ''}
+                  </div>
+                  <div style="font-size:12px;color:var(--tx-secondary);margin-top:2px;">
+                    Username: <span style="color:var(--tx-primary);font-weight:500;">@${u.username}</span> • PIN: <span style="letter-spacing:1.5px;font-family:monospace;">${u.pin}</span> • <span style="text-transform:capitalize;">${u.role || 'farmer'}</span>
+                  </div>
+                </div>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button class="btn btn-sm" onclick="window.app.editUserModal('${u.id}')" title="Edit User">Edit</button>
+                ${!isCurrent ? `<button class="btn btn-sm btn-danger" onclick="window.app.deleteUser('${u.id}')" title="Delete User">${Icons.trash ? Icons.trash(14) : (Icons.close ? Icons.close(14) : 'Delete')}</button>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('')}
       </div>
     </div>
 
@@ -1610,23 +1831,73 @@ export function resetAllData() {
   }
 }
 
-// Authentication
-export function login(username, pin) {
-  const users = S?.users || [];
-  const found = users.find(u => u.username.toLowerCase() === username.toLowerCase() && u.pin === pin);
-  if (found || (username === 'admin' && (pin === '1234' || pin === 'admin'))) {
-    currentUser = found || { id: 'u1', username: 'admin', name: 'Farmer', role: 'admin' };
+// Authentication - Supports dynamic Google Sheet users
+export async function login(username, pin) {
+  const normUser = String(username || '').trim().toLowerCase();
+  const normPin = String(pin || '').trim();
+
+  if (!normUser || !normPin) return false;
+
+  let users = Array.isArray(S?.users) ? S.users : [];
+
+  // Helper matcher
+  const matchUser = list =>
+    list.find(
+      u =>
+        String(u.username || '').trim().toLowerCase() === normUser &&
+        String(u.pin || '').trim() === normPin
+    );
+
+  let found = matchUser(users);
+
+  // If not found in local cache and Google Sheet is configured, pull fresh users from Google Sheet
+  if (!found && Api.isConfigured() && Api.isOnline()) {
+    try {
+      const result = await Api.pullFromSheets();
+      if (result?.data?.users && Array.isArray(result.data.users) && result.data.users.length > 0) {
+        S.users = result.data.users;
+        save();
+        users = S.users;
+        found = matchUser(users);
+      }
+    } catch (err) {
+      console.warn('Could not refresh users from Google Sheet during login:', err);
+    }
+  }
+
+  // Fallback: If no users configured in sheet or local yet, allow initial admin / 1234
+  if (!found && (!users || users.length === 0) && normUser === 'admin' && (normPin === '1234' || normPin === 'admin')) {
+    found = { id: 'u1', username: 'admin', pin: '1234', name: 'Farmer', role: 'admin' };
+    if (!S.users) S.users = [];
+    S.users.push(found);
+    save();
+  }
+
+  if (found) {
+    currentUser = {
+      id: found.id || ('u_' + uid()),
+      username: found.username,
+      name: found.name || found.username,
+      role: found.role || 'farmer',
+      pin: found.pin
+    };
     localStorage.setItem(USER_KEY, JSON.stringify(currentUser));
     renderAppShell();
+    showToast(`Welcome back, ${currentUser.name}!`);
     return true;
   }
+
   return false;
 }
 
 export function demoLogin() {
-  currentUser = { id: 'u1', username: 'admin', name: 'Farmer', role: 'admin' };
+  const users = Array.isArray(S?.users) && S.users.length > 0 ? S.users : null;
+  currentUser = users
+    ? { ...users[0] }
+    : { id: 'u1', username: 'admin', name: 'Farmer', role: 'admin', pin: '1234' };
   localStorage.setItem(USER_KEY, JSON.stringify(currentUser));
   renderAppShell();
+  showToast(`Signed in as ${currentUser.name}`);
 }
 
 export function logout() {
@@ -1669,41 +1940,214 @@ export function renderLoginScreen() {
   const appRoot = $('app-root');
   if (!appRoot) return;
 
+  const isConfigured = Api.isConfigured();
+  const scriptUrl = Api.getScriptUrl();
+
   appRoot.innerHTML = `
     <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:var(--bg);">
-      <div class="card" style="width:100%;max-width:380px;padding:36px 28px;text-align:center;">
-        <div style="width:56px;height:56px;border-radius:50%;background:var(--ac-soft);color:var(--ac-text);display:flex;align-items:center;justify-content:center;margin:0 auto 16px auto;">
-          ${Icons.sprout(28, 'var(--ac-text)')}
+      <div class="card" style="width:100%;max-width:400px;padding:36px 28px;text-align:center;">
+        <div style="width:58px;height:58px;border-radius:50%;background:var(--ac-soft);color:var(--ac-text);display:flex;align-items:center;justify-content:center;margin:0 auto 16px auto;">
+          ${Icons.sprout(30, 'var(--ac-text)')}
         </div>
-        <h1 style="font-size:22px;margin-bottom:6px;">Farm Manager</h1>
-        <p style="font-size:13px;color:var(--tx-secondary);margin-bottom:26px;">Balance-Inspired Crop & Financial Dashboard</p>
+        <h1 style="font-size:22px;margin-bottom:6px;font-weight:700;">Farm Manager</h1>
+        <p style="font-size:13px;color:var(--tx-secondary);margin-bottom:24px;">Balance-Inspired Crop & Financial Dashboard</p>
 
         <form onsubmit="event.preventDefault(); window.app.handleLoginSubmit();" style="text-align:left;">
           <div class="form-group">
             <label>Username</label>
-            <input id="login-user" type="text" value="admin" required autofocus>
+            <input id="login-user" type="text" placeholder="Enter username (from Google Sheet)" required autofocus autocomplete="username">
           </div>
           <div class="form-group">
             <label>Security PIN</label>
-            <input id="login-pin" type="password" value="1234" required>
+            <input id="login-pin" type="password" placeholder="Enter PIN" required autocomplete="current-password">
           </div>
-          <div style="margin-top:22px;">
-            <button type="submit" class="btn btn-primary" style="width:100%;">Sign In</button>
+
+          <div id="login-msg" style="display:none;margin-top:12px;padding:10px 14px;border-radius:10px;font-size:12.5px;text-align:left;line-height:1.4;"></div>
+
+          <div style="margin-top:20px;">
+            <button id="login-submit-btn" type="submit" class="btn btn-primary" style="width:100%;padding:12px;font-size:14px;font-weight:600;">Sign In</button>
           </div>
         </form>
 
-        <div style="margin-top:12px;">
-          <button type="button" class="btn btn-dark" style="width:100%;" onclick="window.app.demoLogin()">Quick Demo Access</button>
+        <div style="margin-top:14px;">
+          <button type="button" class="btn btn-dark" style="width:100%;font-size:13px;" onclick="window.app.demoLogin()">Quick Demo Access</button>
+        </div>
+
+        <!-- Google Sheet Connection Footer -->
+        <div style="margin-top:24px;padding-top:18px;border-top:1px solid var(--border);text-align:center;">
+          <div style="display:flex;align-items:center;justify-content:center;gap:8px;font-size:12px;flex-wrap:wrap;">
+            <span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${isConfigured ? 'var(--c-pos)' : 'var(--tx-muted)'};"></span>
+            <span style="color:${isConfigured ? 'var(--ac-primary)' : 'var(--tx-secondary)'};">
+              ${isConfigured ? 'Google Sheet Connected' : 'No Sheet Connected (Local)'}
+            </span>
+            ${
+              isConfigured
+                ? `<button type="button" onclick="window.app.syncUsersFromLogin()" style="background:none;border:none;color:var(--tx-secondary);cursor:pointer;text-decoration:underline;padding:0 2px;font-size:11.5px;">↻ Refresh Users</button>`
+                : ''
+            }
+            <button type="button" onclick="window.app.toggleLoginSheetConfig()" style="background:none;border:none;color:var(--ac-primary);cursor:pointer;text-decoration:underline;padding:0 2px;font-size:11.5px;">
+              ${isConfigured ? 'Change Sheet URL' : 'Link Google Sheet'}
+            </button>
+          </div>
+
+          <div id="login-sheet-box" style="display:none;margin-top:14px;text-align:left;padding:14px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);">
+            <label style="font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--tx-secondary);display:block;margin-bottom:6px;">Google Apps Script Web App URL</label>
+            <input id="login-sheet-url" type="url" placeholder="https://script.google.com/macros/s/.../exec" value="${scriptUrl}" style="font-size:12px;padding:8px 10px;width:100%;margin-bottom:10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--tx-primary);">
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="btn btn-sm btn-primary" style="flex:1;" onclick="window.app.saveSheetUrlFromLogin()">Save & Fetch Users</button>
+              <button type="button" class="btn btn-sm" onclick="window.app.toggleLoginSheetConfig()">Cancel</button>
+            </div>
+          </div>
+
+          <p style="font-size:11.5px;color:var(--tx-muted);margin:14px 0 0 0;line-height:1.4;">
+            Any user listed in your Google Sheet <b>Users</b> tab can log in here with their registered username & PIN.
+          </p>
         </div>
       </div>
     </div>
   `;
 }
 
-export function handleLoginSubmit() {
+export async function handleLoginSubmit() {
   const u = g('login-user').trim();
   const p = g('login-pin').trim();
-  login(u, p);
+  const msgEl = $('login-msg');
+  const btn = $('login-submit-btn');
+
+  if (!u || !p) {
+    if (msgEl) {
+      msgEl.style.display = 'block';
+      msgEl.style.background = 'rgba(244, 63, 94, 0.15)';
+      msgEl.style.color = '#f43f5e';
+      msgEl.textContent = 'Please enter both Username and Security PIN.';
+    }
+    return;
+  }
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Verifying credentials...';
+  }
+  if (msgEl) {
+    msgEl.style.display = 'none';
+  }
+
+  try {
+    const success = await login(u, p);
+    if (!success) {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Sign In';
+      }
+      if (msgEl) {
+        msgEl.style.display = 'block';
+        msgEl.style.background = 'rgba(244, 63, 94, 0.15)';
+        msgEl.style.color = '#f43f5e';
+        msgEl.textContent = 'Invalid username or PIN. Please check your credentials in the Google Sheet Users tab.';
+      }
+    }
+  } catch (err) {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Sign In';
+    }
+    if (msgEl) {
+      msgEl.style.display = 'block';
+      msgEl.style.background = 'rgba(244, 63, 94, 0.15)';
+      msgEl.style.color = '#f43f5e';
+      msgEl.textContent = 'Login error: ' + err.message;
+    }
+  }
+}
+
+export function toggleLoginSheetConfig() {
+  const box = $('login-sheet-box');
+  if (box) {
+    box.style.display = box.style.display === 'none' ? 'block' : 'none';
+  }
+}
+
+export async function saveSheetUrlFromLogin() {
+  const urlInput = $('login-sheet-url');
+  if (!urlInput) return;
+  const url = urlInput.value.trim();
+  if (!url) {
+    alert('Please enter your Google Apps Script Web App URL.');
+    return;
+  }
+
+  Api.setScriptUrl(url);
+  const msgEl = $('login-msg');
+  if (msgEl) {
+    msgEl.style.display = 'block';
+    msgEl.style.background = 'rgba(16, 185, 129, 0.15)';
+    msgEl.style.color = '#10b981';
+    msgEl.textContent = 'Connecting and fetching sheet users...';
+  }
+
+  try {
+    const test = await Api.testConnection();
+    if (test.ok) {
+      const pull = await Api.pullFromSheets();
+      if (pull?.data?.users && Array.isArray(pull.data.users)) {
+        S.users = pull.data.users;
+        save();
+      }
+      renderLoginScreen();
+      showToast(`Connected! Loaded ${(S.users || []).length} users from Google Sheet.`);
+    } else {
+      if (msgEl) {
+        msgEl.style.background = 'rgba(244, 63, 94, 0.15)';
+        msgEl.style.color = '#f43f5e';
+        msgEl.textContent = 'Connection test failed: ' + test.message;
+      }
+    }
+  } catch (err) {
+    if (msgEl) {
+      msgEl.style.background = 'rgba(244, 63, 94, 0.15)';
+      msgEl.style.color = '#f43f5e';
+      msgEl.textContent = 'Error: ' + err.message;
+    }
+  }
+}
+
+export async function syncUsersFromLogin() {
+  const msgEl = $('login-msg');
+  if (!Api.isConfigured()) {
+    alert('Please link your Google Sheet URL first.');
+    return;
+  }
+  if (!Api.isOnline()) {
+    alert('Device is currently offline.');
+    return;
+  }
+
+  if (msgEl) {
+    msgEl.style.display = 'block';
+    msgEl.style.background = 'rgba(16, 185, 129, 0.15)';
+    msgEl.style.color = '#10b981';
+    msgEl.textContent = 'Refreshing users from Google Sheet...';
+  }
+
+  try {
+    const result = await Api.pullFromSheets();
+    if (result?.data?.users && Array.isArray(result.data.users)) {
+      S.users = result.data.users;
+      save();
+      if (msgEl) {
+        msgEl.textContent = `Refreshed ${result.data.users.length} users from Google Sheet!`;
+      }
+      setTimeout(() => {
+        if (msgEl) msgEl.style.display = 'none';
+      }, 3000);
+    }
+  } catch (err) {
+    if (msgEl) {
+      msgEl.style.background = 'rgba(244, 63, 94, 0.15)';
+      msgEl.style.color = '#f43f5e';
+      msgEl.textContent = 'Failed to fetch users: ' + err.message;
+    }
+  }
 }
 
 // App Shell
@@ -1939,6 +2383,42 @@ export function renderAppShell() {
           </div>
         </div>
       </div>
+
+      <!-- Add / Edit User Modal -->
+      <div id="modal-user-edit" class="modal-overlay" onclick="if(event.target===this)window.app.closeModal('modal-user-edit')">
+        <div class="modal-sheet">
+          <div class="sheet-drag-handle"></div>
+          <div class="card-header">
+            <h3 id="modal-u-title">Add / Edit Sheet User</h3>
+            <button class="btn btn-sm" onclick="window.app.closeModal('modal-user-edit')">${Icons.close(16)}</button>
+          </div>
+          <input type="hidden" id="modal-u-id">
+          <div class="form-group">
+            <label>Full Display Name</label>
+            <input type="text" id="modal-u-name" placeholder="e.g. Adhithya">
+          </div>
+          <div class="form-group">
+            <label>Login Username</label>
+            <input type="text" id="modal-u-user" placeholder="e.g. adhit (unique)">
+          </div>
+          <div class="form-group">
+            <label>Security PIN</label>
+            <input type="text" id="modal-u-pin" placeholder="e.g. 1234">
+          </div>
+          <div class="form-group">
+            <label>Account Role</label>
+            <select id="modal-u-role">
+              <option value="admin">Admin (Full Control)</option>
+              <option value="manager">Manager (Operations & Harvest)</option>
+              <option value="worker">Worker (Field Logging)</option>
+            </select>
+          </div>
+          <div style="display:flex;gap:10px;margin-top:18px;">
+            <button class="btn" style="flex:1;" onclick="window.app.closeModal('modal-user-edit')">Cancel</button>
+            <button class="btn btn-primary" style="flex:1;" onclick="window.app.saveUserModal()">Save & Sync to Sheet</button>
+          </div>
+        </div>
+      </div>
     </div>
   `;
 
@@ -1996,6 +2476,15 @@ window.app = {
   resetAllData,
   repairData,
   editProfileName,
+  changeUserPin,
+  addUserModal,
+  editUserModal,
+  saveUserModal,
+  deleteUser,
+  syncUsersFromGoogleSheets,
+  toggleLoginSheetConfig,
+  saveSheetUrlFromLogin,
+  syncUsersFromLogin,
   login,
   demoLogin,
   logout,
